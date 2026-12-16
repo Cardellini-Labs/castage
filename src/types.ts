@@ -87,11 +87,19 @@ export interface Caster<T> extends CasterFn<T> {
 }
 
 export type RequiredKeys<T> = {
-  [K in keyof T]-?: undefined extends T[K] ? never : K;
+  [K in keyof T]-?: [T[K]] extends [never]
+    ? never
+    : undefined extends T[K]
+      ? never
+      : K;
 }[keyof T];
 
 export type OptionalKeys<T> = {
-  [K in keyof T]-?: undefined extends T[K] ? K : never;
+  [K in keyof T]-?: [T[K]] extends [never]
+    ? K
+    : undefined extends T[K]
+      ? K
+      : never;
 }[keyof T];
 
 export type Cp<T> = { [K in keyof T]: T[K] } & {};
@@ -103,3 +111,5 @@ export type UndefinedAsOptional<T> = Cp<
 >;
 
 export type CastedBy<C> = C extends CasterFn<infer T> ? T : never;
+
+export type NeverCaster = CasterFn<never> & Pick<Caster<never>, 'parse'>;

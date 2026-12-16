@@ -73,6 +73,27 @@ undef(undefined); // ok(undefined)
 unknown({ anything: true }); // ok(...)
 ```
 
+### Forbidden Values and Fields
+
+`never` always returns an error result. It has no `.optional`, `.nullable`,
+`.default`, or other caster modifiers.
+
+In a `struct` schema, `never` requires the field to be absent and omits it from
+the result. Present fields fail even when their value is `undefined` or `null`,
+including inherited fields. This also applies to `.parse`, `partial(...)`, and
+`struct.asRecord(keys, never)`.
+
+```ts
+import { int, never, struct } from 'castage';
+
+const Y = struct({ x: never, y: int });
+
+Y({ y: 1 }); // ok({ y: 1 })
+Y({ x: 1, y: 2 }); // err(...)
+Y({ x: undefined, y: 2 }); // err(...)
+never(undefined); // err(...)
+```
+
 ### Literal Values
 
 ```ts
@@ -106,6 +127,24 @@ const UserPatch = struct({
 });
 ```
 
+Use `partial(source, name?)` to make every field of an existing schema optional:
+
+```ts
+import { partial, string, int, struct, type CastedBy } from 'castage';
+
+const User = struct({ name: string, age: int });
+const UserPatch = partial(User);
+type UserPatch = CastedBy<typeof UserPatch>; // Partial<CastedBy<typeof User>>
+
+UserPatch({ name: 'Ada' }); // ok({ name: 'Ada', age: undefined })
+```
+
+The source can be any object with a `.schema` containing field casters, including
+`struct.asRecord(...)` or `{ schema: { name: string } }`. This is a shallow partial:
+nested schemas keep their required fields. Missing fields become `undefined`,
+including fields whose original casters supply defaults. Fields using `never`
+remain forbidden and are omitted when absent.
+
 ### Arrays, Tuples, and Records
 
 ```ts
@@ -116,21 +155,31 @@ import {
   number,
   record,
   string,
+  struct,
   text,
   tuple,
   unknown,
-  values,
 } from 'castage';
 
 const IntList = array(int);
 const Point = tuple(number, number);
 const Scores = record(string, int);
-const FeatureFlags = record(values('search', 'billing'), boolean);
+const FeatureFlags = struct.asRecord(['search', 'billing'], boolean);
 const Metadata = record(string, unknown); // Record<string, unknown>
 const UnknownResponses = record(text.int, unknown);
 ```
 
 Use `nonEmptyArray(caster)` when the array must contain at least one item.
+
+Use `struct.asRecord(keys, caster, name?)` for a fixed set of fields that share a
+value caster. It behaves like `struct({ search: boolean, billing: boolean })`:
+missing required values fail, and extra fields are stripped. Optional and default
+casters apply to each field. Keys can be string or numeric literals and unique
+symbols; use `as const` for a key list declared separately. Dynamic arrays are not
+accepted, and the key `__proto__` throws a `TypeError` when creating the schema.
+
+`record(keyCaster, valueCaster)` validates only the entries present in the input;
+it does not require every value accepted by the key caster to appear as a key.
 
 ### Deferred and Recursive References
 
@@ -194,6 +243,11 @@ const Entity = allOf(
   struct({ kind: values('user', 'team') }),
 );
 ```
+
+`oneOf(...)` ignores `never` branches (`T | never = T`). If no branches remain,
+it returns `never`. `allOf(...)` returns `never` whenever one of its arguments is
+`never` (`T & never = never`), without invoking the other casters. These results
+retain the restricted `never` API and its behavior for forbidden struct fields.
 
 ### JSON and Text Casters
 
@@ -427,6 +481,7 @@ interface Caster<T> {
 - `undef`
 - `any`
 - `unknown`
+- `never` (always fails; no caster modifiers)
 
 ### Composition Helpers
 
@@ -434,6 +489,8 @@ interface Caster<T> {
 - `nonEmptyArray(caster, name?)`
 - `tuple(...casters)`
 - `struct(casters, name?)`
+- `struct.asRecord(keys, valueCaster, name?)`
+- `partial(source, name?)`
 - `record(keyCaster, valueCaster, name?)`
 - `ref(() => caster, name?)`
 - `oneOf(...casters)`

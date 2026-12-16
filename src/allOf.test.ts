@@ -7,9 +7,140 @@ import { struct } from './struct';
 import { castErr, castingErr } from './casting-error';
 import { ref } from './ref';
 import { text } from './text';
-import type { OkType } from './types';
+import type { NeverCaster, OkType } from './types';
+import { never } from './never';
+import { oneOf } from './oneOf';
 
 describe('allOf', () => {
+  describe('with never', () => {
+    const Shape = struct({ value: number });
+    const OnlyNever = allOf(never);
+    const NeverFirst = allOf(never, Shape);
+    const NeverMiddle = allOf(Shape, never, Shape);
+    const NeverLast = allOf(Shape, never);
+
+    it('infers never regardless of the argument position', () => {
+      type Checks = [
+        Expect<Equal<typeof OnlyNever, NeverCaster>>,
+        Expect<Equal<typeof NeverFirst, NeverCaster>>,
+        Expect<Equal<typeof NeverMiddle, NeverCaster>>,
+        Expect<Equal<typeof NeverLast, NeverCaster>>,
+        Expect<Equal<OkType<typeof NeverMiddle>, never>>,
+      ];
+      const checks: Checks = [true, true, true, true, true];
+
+      expect(checks).toEqual([true, true, true, true, true]);
+    });
+
+    it.each([
+      OnlyNever,
+      NeverFirst,
+      NeverMiddle,
+      NeverLast,
+      allOf(never, never),
+    ])('returns the canonical never for intersection %#', (caster) => {
+      expect(caster).toBe(never);
+
+      for (const input of [{ value: 1 }, {}, null, undefined, 'value']) {
+        expect(caster(input, ['body'])).toEqual(never(input, ['body']));
+        expect(caster.parse(input, ['body'])).toEqual(
+          never.parse(input, ['body']),
+        );
+      }
+    });
+
+    it('does not invoke other casters or resolve references', () => {
+      const cast = jest.fn(Shape);
+      const resolve = jest.fn(() => Shape);
+      const First = allOf(never, cast, ref(resolve));
+      const Last = allOf(cast, ref(resolve), never);
+
+      expect(cast).not.toHaveBeenCalled();
+      expect(resolve).not.toHaveBeenCalled();
+
+      for (const caster of [First, Last]) {
+        expect(caster.name).toBe('never');
+        expect(caster({ value: 1 }).isErr).toBe(true);
+        expect(caster.parse({ value: 1 }).isErr).toBe(true);
+      }
+
+      expect(cast).not.toHaveBeenCalled();
+      expect(resolve).not.toHaveBeenCalled();
+    });
+
+    it('keeps a collapsed intersection forbidden in struct fields', () => {
+      const Container = struct({ forbidden: NeverLast, value: number });
+      const input = { forbidden: undefined, value: 1 };
+      const error = castErr('ERR_INVALID_VALUE_TYPE', ['body', 'forbidden'], {
+        expected: 'never',
+        received: undefined,
+      });
+
+      expect(Container({ value: 1 })).toEqual(ok({ value: 1 }));
+      expect(Container.parse({ value: 1 })).toEqual(ok({ value: 1 }));
+      expect(Container(input, ['body'])).toEqual(error);
+      expect(Container.parse(input, ['body']).unwrapErr()).toEqual([
+        error.unwrapErr(),
+      ]);
+    });
+
+    it('propagates never through nested sums and products', () => {
+      const Impossible = allOf(Shape, oneOf(never, never));
+      const Nested = allOf(Shape, Impossible);
+      const Union = oneOf(Impossible, string, Nested);
+
+      type Checks = [
+        Expect<Equal<typeof Impossible, NeverCaster>>,
+        Expect<Equal<typeof Nested, NeverCaster>>,
+        Expect<Equal<OkType<typeof Union>, string>>,
+      ];
+      const checks: Checks = [true, true, true];
+
+      expect(checks).toEqual([true, true, true]);
+      expect(Impossible).toBe(never);
+      expect(Nested).toBe(never);
+      expect(Union('value')).toEqual(ok('value'));
+      expect(Union.parse('value')).toEqual(ok('value'));
+      expect(Union.name).toBe('(string)');
+    });
+  });
+
+  describe('intersection of structs with forbidden fields', () => {
+    const Restricted = struct({ forbidden: never });
+    const Payload = struct({ count: text.int });
+    const Combined = allOf(Restricted, Payload);
+
+    it('preserves the product type and transforms allowed fields', () => {
+      type Check = Expect<
+        Equal<
+          OkType<typeof Combined>,
+          { forbidden?: never } & { count: number }
+        >
+      >;
+      const check: Check = true;
+
+      expect(check).toBe(true);
+      expect(Combined({ count: '42' })).toEqual(ok({ count: 42 }));
+      expect(Combined.parse({ count: '42' })).toEqual(ok({ count: 42 }));
+    });
+
+    it.each([undefined, null, 1])(
+      'rejects a forbidden field containing %p',
+      (value) => {
+        const input = { forbidden: value, count: '42' };
+        const error = castErr('ERR_INVALID_VALUE_TYPE', ['body', 'forbidden'], {
+          expected: 'never',
+          received: value,
+        });
+
+        expect(Combined(input, ['body'])).toEqual(error);
+        expect(Combined.parse(input, ['body']).unwrapErr()).toEqual([
+          error.unwrapErr(),
+        ]);
+      },
+    );
+  });
+
   describe('allOf(ref(() => Target), ref(() => Label))', () => {
     const Target = struct({ value: text.int }, 'Target');
     const Label = struct({ label: string }, 'Label');
